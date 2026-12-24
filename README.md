@@ -189,7 +189,15 @@ For Snakemake usage, prefer the workflow command above and edit
         ./example/gene_list.txt \
         _boot_res 
 ```
-All example input and output files could be found under `./example/`. The expected run time for 1 gene in 1 cell type is within 3 minutes, depending on the degree of correlation between individuals in your dataset (less correlated, more time).
+
+The two `.rda` files in `example/` contain only the three variance parameters
+in `modglmm$theta`. They contain no donor IDs or cell records. These estimates,
+the variance ratios and the bootstrap CSV come from a separate run with
+simulated genotypes and expression. Running the commands above with the
+bundled inputs produces full model files and different estimates.
+
+The expected run time for one gene in one cell type is up to three minutes,
+depending on the relatedness of the donors.
 
 ## Bootstrap Storage
 
