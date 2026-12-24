@@ -1,8 +1,10 @@
-# Simulating and testing cis-heritability
+# Simulations and donor permutation
 
-Start in the repository root. The scripts use Python, NumPy and pandas from
-[`envs/pythn.yaml`](../envs/pythn.yaml). Use a new output directory for each
-replicate. Keep all generated files outside your checkout.
+- **Simulated expression (Figure 2).** We shuffle expression values across cells and keep each cell's donor ID fixed.
+- **Measured expression (OneK1K).** We [shuffle which genotype each donor is assigned](#donor-permutation-for-measured-expression). Each donor keeps their own cells, expression values and covariates.
+
+Run the examples from the repository root with Python, NumPy and pandas
+([`envs/pythn.yaml`](../envs/pythn.yaml)).
 
 ## One simulated gene
 
@@ -11,10 +13,9 @@ python simulations/simulate.py ../demo --seed 9
 python -m unittest discover -s simulations
 ```
 
-This small example generates a synthetic genotype panel for 100 donors.
-It writes cell expression and standardized donor sums for both arms.
-The panel seed stays fixed when the expression seed changes. No external
-genotypes or model fitting software are needed for this step.
+The first command simulates genotypes for 100 donors and writes the cell expression
+values and standardized donor sums for the causal and shuffled genes.
+Change `--seed` to simulate another gene on the same genotype panel.
 
 For each replicate, we standardize each variable SNP across donors using
 the sample standard deviation. We draw five causal SNPs without replacement
@@ -34,15 +35,13 @@ standard deviation. Each arm is standardized separately.
 Figure 2 used 1,000 donors, 50 cells per donor, K = 1, five causal variants,
 80% sparsity and 100 replicates at each input heritability (0.01, 0.025,
 0.035, 0.05 and 0.10). Set `--cells`, `--groups`, `--causal`, `--sparsity`
-and `--h2` to vary these parameters. The synthetic example illustrates
-the procedure. Reproducing the numerical results requires the study
-genotypes, covariates and random draws.
+and `--h2` to vary these parameters. The example uses synthetic genotypes,
+so the estimates will differ from those in Figure 2.
 
 ## Fit both methods on one genotype panel
 
-This example uses the small PLINK panel already in the repository. Substitute
-a cis-region PLINK prefix and matching genotype PCs for your own analysis.
-The commands use PLINK 1.9 and a GCTA executable that supports compressed
+This example uses the 1000 Genomes panel in `example/`, PLINK 1.9
+and a GCTA executable that supports compressed
 text GRMs and unconstrained REML. Set `GCTA` to your executable if needed.
 
 ```sh
@@ -122,24 +121,61 @@ Include every attempted replicate (0 through 99) once per arm (`causal`,
   calculation (`AUROC_all`) ties these genes below every scored gene.
   Each tied causal–shuffled pair contributes 0.5.
 
-## Separate null analysis for measured expression
+## Donor permutation for measured expression
 
-For this analysis, keep expression, cell membership and covariates fixed.
-For each gene, use a single donor permutation for the scGeneHE and GCTA
-genetic relationship matrices (GRMs). The numerical matrices stay fixed.
-The same original donor gets the same new ID in both files, even if their
-orders differ.
+For each gene, we shuffle the donor IDs associated with the genetic
+relationship matrix (GRM), leaving the expression data unchanged.
+We use the same permutation for scGeneHE and pseudobulk GCTA. The script
+matches donors by ID because the two GRMs can list them in different orders.
+
+### Generate or reuse a donor permutation
+
+Use a different `--seed` for each gene to generate a new permutation.
 
 ```sh
 python simulations/permute_donors.py ../null_gene --seed 271 \
     --grm gene --sample-ids gene.sampleIDs.txt
-python simulations/gcta.py ../null_gene/gcta --grm ../null_gene/null \
-    --pheno gene_residuals.phen --gcta "$GCTA"
 ```
 
-Supply your own `gene.grm.gz`, two-column `gene.grm.id`, one-column
-scGeneHE sample IDs and covariate-adjusted donor phenotype (FID, IID,
-residual). For scGeneHE pass the original matrix to `--sparseGRMFile`
-and **the new `null.sampleIDs.txt`** to `--sparseGRMSampleIDFile` in both
-the point fit and all bootstrap refits. Use a different seed for each gene.
-No participant records or donor maps are distributed with these scripts.
+To reuse a previous assignment, replace `--seed 271` with
+`--mapping gene.mapping.tsv`. Each line gives the original family ID
+(FID) and individual ID (IID), followed by the reassigned FID and IID.
+Omit the header. Each donor must occur once on each side.
+
+In the OneK1K analysis, we used each gene's saved permutation for both
+methods for 99 of the 100 genes. For the remaining gene, the original
+permutation was unavailable, so we generated a new one for scGeneHE alone.
+
+The inputs are the original scGeneHE donor IDs (one IID per line) and
+the GCTA files `gene.grm.id` and `gene.grm.gz`. Omit `--grm gene` to run
+scGeneHE alone. The output files still contain the original donor IDs
+in a different order. The OneK1K inputs and permutations are not included
+in this folder.
+
+### Fit the permuted gene
+
+The scGeneHE point fit and every bootstrap refit use the original matrix
+and the same permuted ID file. The last two arguments specify the number
+of bootstrap samples and the seed for the first sample.
+
+```sh
+Rscript simulations/fit_sc.R --real gene.cells.csv gene.mtx \
+    ../null_gene/null.sampleIDs.txt ../null_gene/sc 100 17
+```
+
+For the OneK1K model, `gene.cells.csv` has one row per cell with donor ID
+`iid`, unique cell ID `cid`, expression `expr`, donor covariates `sex`,
+`age`, `pool`, `PC1` through `PC6`, and cell covariates `UMI_total`,
+`ge_PC1`, `ge_PC2` and `percent.mt`. We bootstrap genes with a defined
+estimate and a positive second variance component. For each refit, we
+sample cells with replacement across all donors and keep each sampled
+cell once. The standard error is the sample standard deviation of the
+bootstrap estimates, excluding missing values.
+
+For pseudobulk GCTA, use the same donor permutation and the original
+covariate-adjusted phenotype (FID, IID and expression residual, no header).
+
+```sh
+python simulations/gcta.py ../null_gene/gcta --grm ../null_gene/null \
+    --pheno gene_residuals.phen --gcta "${GCTA:-gcta64}"
+```

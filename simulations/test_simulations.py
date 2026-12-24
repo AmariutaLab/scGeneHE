@@ -55,6 +55,35 @@ class SimulationTests(unittest.TestCase):
             self.assertNotEqual(new, ids.read_text().splitlines())
             self.assertEqual((out / "null.grm.gz").read_bytes(), b"unchanged")
 
+    def test_saved_mapping_with_reordered_donors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            d = Path(folder)
+            (d / "gene.grm.id").write_text("f1 a\nf2 b\nf3 c\n")
+            (d / "gene.grm.gz").write_bytes(b"matrix")
+            ids = d / "samples"
+            ids.write_text("b\na\nc\n")
+            saved = d / "assignment.tsv"
+            saved.write_text("f3 c f1 a\nf1 a f2 b\nf2 b f3 c\n")
+            permute(str(d / "gene"), ids, d / "both", mapping_file=saved)
+            permute(None, ids, d / "single", mapping_file=saved)
+            for mode in ("both", "single"):
+                self.assertEqual((d / mode / "null.sampleIDs.txt").read_text(), "c\nb\na\n")
+            self.assertEqual((d / "both/null.grm.id").read_text(), "f2\tb\nf3\tc\nf1\ta\n")
+            self.assertFalse((d / "single/null.grm.id").exists())
+            self.assertEqual(ids.read_text(), "b\na\nc\n")
+
+    def test_invalid_mapping_stops_before_writing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            d = Path(folder)
+            ids = d / "samples"
+            ids.write_text("a\nb\n")
+            saved = d / "mapping"
+            for lines in ("x a x a\ny b y b\n", "x a y b\ny b y b\n", "x a y b\n"):
+                saved.write_text(lines)
+                with self.assertRaises(ValueError):
+                    permute(None, ids, d / "out", mapping_file=saved)
+                self.assertFalse((d / "out").exists())
+
     def test_signed_test(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "fit.hsq"
